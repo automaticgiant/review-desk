@@ -139,3 +139,4 @@ body:not(.show-done) .packet.done { display: none; }
 .pcounts { display: flex; flex-wrap: wrap; gap: 6px 8px; align-items: center; }
 .pmeta { margin: 0; color: var(--muted); font-size: 0.85em; overflow-wrap: anywhere; }
 @media (prefers-reduced-motion: no-preference) { .card { transition: border-color 0.15s; } }
+.draft-body img, .intro img, .evidence img { max-width: 100%; height: auto; cursor: zoom-in; }

@@ -19,6 +19,7 @@ Routes (anything else is 404):
   GET /api/share                         share mode state: {enabled, active, remaining, seconds, bumpBelow, canControl, urls}
   POST /api/share                        {"action": "on"|"off"|"toggle"}: open, close or toggle the 4-hour share window
                                          (localhost only; 403 unless the desk was started with --share)
+  GET /p/<id>/asset/<relpath>   image (png/jpg/webp/gif) inside the packet directory only
   GET /static/page.css|page.js
 
 Security rules (each has a test in tests/test_server.py, tests/test_share.py or tests/test_changes.py):
@@ -47,9 +48,9 @@ import socket
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
-from . import changes
+from . import assets, changes
 from . import decisions as dec
 from . import render
 from . import share as sharing
@@ -71,6 +72,7 @@ ROUTES_GET = [
     (re.compile(r"^/$"), "index"),
     (re.compile(rf"^/p/{SEG}/$"), "packet"),
     (re.compile(rf"^/p/{SEG}/raw/{SEG}$"), "raw"),
+    (re.compile(rf"^/p/{SEG}/asset/(.+)$"), "asset"),
     (re.compile(r"^/api/health$"), "health"),
     (re.compile(r"^/api/share$"), "share"),
     (re.compile(rf"^/api/p/{SEG}/state$"), "state"),
@@ -102,7 +104,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(data)))
-        self.send_header("Cache-Control", "no-store")
+        if "Cache-Control" not in (headers or {}):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Security-Policy", CSP)
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("X-Frame-Options", "DENY")
@@ -230,6 +233,17 @@ class Handler(BaseHTTPRequestHandler):
             raise HttpError(404, "no such item file")
         self._send(200, data, "text/plain; charset=utf-8")
 
+    def _get_asset(self, pid, rel):
+        p = self._packet(pid)
+        try:
+            data, ctype = assets.read_asset(p.dir, unquote(rel))
+        except assets.AssetError as ex:
+            raise HttpError(ex.code, ex.msg)
+        etag = '"' + hashlib.sha256(data).hexdigest()[:24] + '"'
+        if self.headers.get("If-None-Match") == etag:
+            return self._send(304, b"", ctype, {"ETag": etag, "Cache-Control": "private, max-age=60"})
+        self._send(200, data, ctype, {"ETag": etag, "Cache-Control": "private, max-age=60"})
+
     def _get_health(self):
         self._json(200, {"app": "review-desk", "port": self.port})
 
@@ -264,14 +278,14 @@ class Handler(BaseHTTPRequestHandler):
     def _get_drafts(self, pid):
         p = self._packet(pid)
         headers = {"X-Layout-Version": render.layout_version(pid, p), "X-Static-Version": static_version()}
-        self._json(200, {it.id: render.draft_version(render.draft_html(p, it)) for it in p.items}, headers)
+        self._json(200, {it.id: render.draft_version(render.draft_html(p, it, pid)) for it in p.items}, headers)
 
     def _get_draft(self, pid, item_id):
         p = self._packet(pid)
         item = p.item(item_id)
         if item is None:
             raise HttpError(404, "unknown item")
-        html = render.draft_html(p, item)
+        html = render.draft_html(p, item, pid)
         self._json(200, {"version": render.draft_version(html), "html": html})
 
     def _get_favicon(self):

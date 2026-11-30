@@ -137,6 +137,12 @@ links = ["https://example.com", {label = "PR #1", url = "https://github.com/o/r/
 Overlaps = "[issue 1](https://example.com/issues/1)"
 ```
 
+Images: put .png/.jpg/.jpeg/.webp/.gif files inside the packet directory and reference them from a draft, the intro or the
+appendix with a relative link, `![alt](images/x.png)` (relative to the draft's own folder). They are served same-origin at
+`/p/<id>/asset/<path>`, only from inside the packet directory (no `..`, no symlinks out, extension and magic bytes must
+match, 20 MB cap, no SVG), shown at most page width, lazy-loaded, and open full size on click. Small
+`data:image/png|jpeg|webp;base64,...` images (up to 1 MB) also work. External http(s) images stay blocked by the CSP.
+
 Each item becomes a card. The card shows the recommendation, facts and links; **Read the draft** expands the item's
 file, rendered as GitHub-flavoured markdown (CommonMark, plus tables, strikethrough and bare-URL links), so a draft
 looks as it will on GitHub: a list can follow a line of text directly, and two-space indents nest. Long code lines

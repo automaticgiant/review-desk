@@ -15,7 +15,8 @@ import os
 import re
 import subprocess
 from pathlib import Path
-from urllib.parse import unquote
+import posixpath
+from urllib.parse import quote, unquote
 
 from markdown_it import MarkdownIt
 
@@ -34,6 +35,31 @@ def safe_url(url: str) -> bool:
     return m is None or m.group(1).lower() in _SAFE_SCHEMES
 
 
+_DATA_IMG_RE = re.compile(r"^data:image/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$")
+MAX_DATA_IMG = 1024 * 1024  # characters of an inline data: image
+
+
+def _image_src(src: str, env) -> str | None:
+    """The src to keep for an image, or None to drop it. Relative paths become the packet's asset route (relative to the
+    draft's own directory); data: png/jpeg/webp up to MAX_DATA_IMG stay; http(s) stays (the CSP blocks loading it)."""
+    if _DATA_IMG_RE.match(src) and len(src) <= MAX_DATA_IMG:
+        return src
+    if not safe_url(src):
+        return None
+    cleaned = re.sub(r"[\x00-\x20\x7f]+", "", unquote(src))
+    if _SCHEME_RE.match(cleaned):
+        return src
+    if src.startswith(("/", "#")):
+        return None
+    pid = (env or {}).get("asset_pid")
+    if not pid or "?" in src or "#" in src or "\\" in src:
+        return None
+    rel = posixpath.normpath(posixpath.join(env.get("asset_dir", ""), unquote(src)))
+    if rel.startswith("..") or rel in (".", ""):
+        return None
+    return f"/p/{pid}/asset/{quote(rel)}"
+
+
 def _url_filter(state) -> None:
     """Core rule, run last: drop any unsafe href/src (the link text or alt stays), and open web links in a new tab."""
     stack = list(state.tokens)
@@ -41,7 +67,17 @@ def _url_filter(state) -> None:
         tok = stack.pop()
         if tok.children:
             stack.extend(tok.children)
+        if tok.type == "image":
+            v = tok.attrGet("src")
+            new = _image_src(str(v), state.env) if v is not None else None
+            if new is None:
+                tok.attrs.pop("src", None)
+            else:
+                tok.attrSet("src", new)
+                tok.attrSet("loading", "lazy")
         for attr in ("href", "src"):
+            if tok.type == "image":
+                continue
             v = tok.attrGet(attr)
             if v is not None and not safe_url(str(v)):
                 del tok.attrs[attr]
@@ -55,8 +91,9 @@ _MD.validateLink = lambda url: True  # every URL is checked by _url_filter, whic
 _MD.core.ruler.push("url_filter", _url_filter)
 
 
-def md(text: str) -> str:
-    return _MD.render(text or "")
+def md(text: str, pid: str = "", rel_dir: str = "") -> str:
+    """pid/rel_dir (the draft's directory inside the packet) let relative image links point at the asset route."""
+    return _MD.render(text or "", {"asset_pid": pid, "asset_dir": rel_dir})
 
 
 def md_inline(text: str) -> str:
@@ -197,7 +234,7 @@ def _card(n: int, item: Item, draft_html_: str, pid: str) -> str:
 </article>'''
 
 
-def draft_html(packet: Packet, item: Item) -> str:
+def draft_html(packet: Packet, item: Item, pid: str = "") -> str:
     p = packet.file_path(item)
     if p is None:
         return "<p>No draft file.</p>"
@@ -209,7 +246,8 @@ def draft_html(packet: Packet, item: Item) -> str:
         return f'<p class="perror">Draft file not found: <code>{e(item.file)}</code></p>'
     if p.suffix.lower() == ".txt":
         return f"<pre>{e(text)}</pre>"
-    return md(text)
+    rel_dir = posixpath.dirname(item.file.replace("\\", "/"))
+    return md(text, pid, rel_dir)
 
 
 HELP_DIALOG = """<dialog id="help-dialog" class="help" aria-labelledby="help-title">
@@ -247,7 +285,7 @@ def packet_page(pid: str, packet: Packet) -> str:
 
 def _packet_html(pid: str, packet: Packet, drafts: bool, layout: str) -> str:
     n = len(packet.items)
-    cards = "\n".join(_card(i, it, draft_html(packet, it) if drafts else "", pid) for i, it in enumerate(packet.items, 1))
+    cards = "\n".join(_card(i, it, draft_html(packet, it, pid) if drafts else "", pid) for i, it in enumerate(packet.items, 1))
     links = f'<p class="plinks">{_links(packet.links)}</p>' if packet.links else ""
     body = f'''<div class="offline" role="alert" id="offline" hidden>
   <strong>Not connected to the review desk: not saving.</strong>
@@ -274,11 +312,11 @@ def _packet_html(pid: str, packet: Packet, drafts: bool, layout: str) -> str:
 {HELP_DIALOG}
 <main class="wrap">
   <h1>{e(packet.title)}</h1>
-  <section class="intro">{md(packet.intro)}{links}
+  <section class="intro">{md(packet.intro, pid)}{links}
     <p>Decisions and notes save to <code>{e(display_path(packet.dir / "review-decisions.json"))}</code> as you go.</p>
   </section>
   {cards}
-  <section class="evidence">{md(packet.appendix) if packet.appendix else ""}</section>
+  <section class="evidence">{md(packet.appendix, pid) if packet.appendix else ""}</section>
 </main>
 <script src="/static/page.js"></script>'''
     return _shell(packet.title, body, f' data-page="packet" data-pid="{e(pid)}" data-layout-version="{e(layout)}"')
