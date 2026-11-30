@@ -470,5 +470,10 @@
   // A cheap local check every 3 s: a desk that stops shows the banner within seconds,
   // and the banner clears soon after it's back.
   poll = setInterval(() => { if (!document.hidden) refresh(!connected); }, 3000);
+  // A packet image opens full size (same-origin asset URL) in a new tab.
+  listen(document, "click", (ev) => {
+    const img = ev.target instanceof Element ? ev.target.closest("img") : null;
+    if (img && /^\/p\/[a-z0-9-]+\/asset\//.test(img.getAttribute("src") || "")) window.open(img.getAttribute("src"), "_blank", "noopener");
+  });
   listen(document, "visibilitychange", () => { if (!document.hidden) refresh(false); });
 })();

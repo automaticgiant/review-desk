@@ -32,6 +32,7 @@ git clone https://github.com/ddl-h-morgan/review-desk.git review-desk
 cd review-desk && uv sync
 uv run --script bin/review-desk --help                  # once, with network access: builds the launcher's cached environment
 ln -s "$PWD/bin/review-desk" ~/.local/bin/review-desk   # or: alias review-desk="$PWD/bin/review-desk"
+ln -s "$PWD/bin/poll-packet" ~/.local/bin/poll-packet   # optional: the same as `review-desk wait`
 ```
 
 `bin/review-desk` is a [PEP 723](https://peps.python.org/pep-0723/) script: `uv run --script` builds and caches its own
@@ -135,6 +136,12 @@ links = ["https://example.com", {label = "PR #1", url = "https://github.com/o/r/
 [items.facts]                           # optional extra rows on the card: label = inline markdown
 Overlaps = "[issue 1](https://example.com/issues/1)"
 ```
+
+Images: put .png/.jpg/.jpeg/.webp/.gif files inside the packet directory and reference them from a draft, the intro or the
+appendix with a relative link, `![alt](images/x.png)` (relative to the draft's own folder). They are served same-origin at
+`/p/<id>/asset/<path>`, only from inside the packet directory (no `..`, no symlinks out, extension and magic bytes must
+match, 20 MB cap, no SVG), shown at most page width, lazy-loaded, and open full size on click. Small
+`data:image/png|jpeg|webp;base64,...` images (up to 1 MB) also work. External http(s) images stay blocked by the CSP.
 
 Each item becomes a card. The card shows the recommendation, facts and links; **Read the draft** expands the item's
 file, rendered as GitHub-flavoured markdown (CommonMark, plus tables, strikethrough and bare-URL links), so a draft
@@ -242,9 +249,12 @@ existing decisions files keep working. Ids that leave the manifest keep their re
    - `revise`: edit the draft per the `note`. The open page swaps the new text in within a few seconds, without a reload. Then clear the mark and note with `PUT {"decision": "", "note": "", "ifDecision": "revise", "ifNote": "<the note you acted on>"}` (see the skill; a 409 means the reviewer decided again or added to the note, so leave it). The desk keeps the old note in `review-history.json` and shows it on the card under "Earlier notes". Say which items changed; they get re-decided;
    - `drop`: don't do it; leave the file;
    - `undecided`: leave it alone; it's still waiting.
-   To wait for the reviewer in the same session, run `bin/poll-packet <dir>` as a background command: it is read-only,
-   and exits with `CHANGED` when any decision or note changes (backoff from 15 s to 10 min; `POLL_START`/`POLL_MAX`
-   override), so the agent is re-invoked, then reads `status --json` as above.
+
+   To wait for the reviewer in the same session, run `review-desk wait <dir>` as a background command: it is read-only,
+   and exits printing `CHANGED` and a snapshot when any decision or note changes (or an item is added or removed), so
+   the agent is re-invoked, then reads `status --json` as above. It polls with a backoff from 15 s to 10 min
+   (`--start`/`--max` seconds, or `POLL_START`/`POLL_MAX`); it exits 1 if the packet is unreadable for 3 polls in a
+   row. `bin/poll-packet <dir>` is the same thing for a symlink on your PATH.
 4. Never write `review-decisions.json` yourself. Decisions are the reviewer's. (The desk's PUT API exists for the page.)
 
 ## Install the skill
@@ -314,6 +324,20 @@ as the files themselves.
 ```
 
 Load it with `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.review-desk.plist`.
+
+## Optional: restart a systemd user unit after `git pull` (Linux only)
+
+If you run the desk as a systemd **user** unit (`~/.config/systemd/user/review-desk.service`), the checked-in git hooks
+in `.githooks/` restart it after `git pull` (`post-merge`, and `post-rewrite` for `git pull --rebase`), so the desk runs
+the code you just pulled. Enable them once per clone:
+
+```sh
+git config core.hooksPath .githooks
+```
+
+This is Linux with systemd only (`systemctl --user`). It does nothing on macOS, where launchd has no equivalent hook here
+(restart with `launchctl kickstart -k gui/$(id -u)/local.review-desk`), and it does nothing where the unit doesn't exist.
+Set `REVIEW_DESK_UNIT` to restart a unit with another name.
 
 ## Development
 
